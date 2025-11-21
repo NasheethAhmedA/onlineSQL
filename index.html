@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Online SQL Playground</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    
+    <!-- Website Icon (Favicon) -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🛢️</text></svg>">
+
+    <!-- Load sql.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
+
+    <!-- Load CodeMirror (Editor & SQL Mode) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/sql/sql.min.js"></script>
+
+    <style>
+        /* Custom Scrollbar for Tables */
+        .custom-scrollbar::-webkit-scrollbar {
+            height: 6px;
+            width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #c1c1c1;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8;
+        }
+        
+        /* Editor Customization */
+        .CodeMirror {
+            height: 100% !important;
+            font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+            font-size: 14px;
+            line-height: 1.6;
+            background-color: #ffffff;
+            color: #374151;
+        }
+        .CodeMirror-gutters {
+            background-color: #f9fafb;
+            border-right: 1px solid #e5e7eb;
+        }
+        /* Subtle styling for placeholders/comments */
+        .cm-s-default .cm-comment { color: #9ca3af; }
+        .cm-s-default .cm-keyword { color: #2563eb; font-weight: bold; }
+        .cm-s-default .cm-string { color: #059669; }
+        .cm-s-default .cm-number { color: #d97706; }
+
+        /* Loading Spinner */
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 16px;
+            height: 16px;
+            -webkit-animation: spin 1s linear infinite;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-slate-800 h-screen flex flex-col overflow-hidden font-sans">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-gray-200 px-4 md:px-6 py-3 flex flex-col md:flex-row md:justify-between md:items-center shadow-sm shrink-0 gap-3 z-10 relative">
+        <!-- Branding & Title -->
+        <div class="flex items-center gap-3">
+            <div class="bg-blue-600 text-white p-2 rounded-lg shrink-0">
+                <i class="fa-solid fa-database"></i>
+            </div>
+            <div class="flex flex-col min-w-0">
+                <span class="text-[10px] md:text-xs text-gray-400 uppercase font-semibold tracking-wider truncate">SQL Playground</span>
+                <!-- Editable DB Name -->
+                <input type="text" id="dbNameInput" value="playground.sqlite" 
+                       class="text-base md:text-lg font-bold text-gray-800 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-blue-500 focus:outline-none transition-colors w-full md:w-64 truncate"
+                       placeholder="Database Name"
+                       title="Click to rename database">
+            </div>
+        </div>
+        
+        <!-- Controls Toolbar -->
+        <div class="flex flex-wrap items-center gap-2 md:gap-3 overflow-x-auto pb-1 md:pb-0 no-scrollbar">
+            <input type="file" id="dbFileInput" accept=".sqlite,.db,.sqlite3" class="hidden" />
+            
+            <button onclick="document.getElementById('dbFileInput').click()" class="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors border border-gray-300 whitespace-nowrap">
+                <i class="fa-solid fa-upload"></i> <span class="hidden sm:inline">Import</span>
+            </button>
+            
+            <button onclick="exportDatabase()" class="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors border border-gray-300 whitespace-nowrap">
+                <i class="fa-solid fa-download"></i> <span class="hidden sm:inline">Export</span>
+            </button>
+
+            <div class="h-6 md:h-8 w-px bg-gray-300 mx-1 hidden sm:block"></div>
+
+            <!-- Preset Selection Controls -->
+            <div class="flex items-center gap-2 flex-1 md:flex-none">
+                <select id="presetSelect" onchange="loadSelectedPreset()" class="w-full md:w-auto px-3 py-1.5 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:border-blue-500 text-gray-700 cursor-pointer hover:border-blue-400" title="Reset DB to a preset">
+                    <option value="" disabled selected>Load Preset...</option>
+                    <option value="empty">Empty DB</option>
+                    <option value="corporate">Corporate DB</option>
+                    <option value="school">School DB</option>
+                    <option value="store">Store DB</option>
+                </select>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+        
+        <!-- Left Panel: Editor -->
+        <!-- Mobile: h-[45%] | Desktop: w-1/2 h-full -->
+        <div class="flex flex-col w-full h-[45%] md:h-full md:w-1/2 border-r border-gray-200 bg-white shadow-md md:shadow-none z-0">
+            <div class="flex justify-between items-center px-4 py-2 bg-gray-50 border-b border-gray-200 shrink-0">
+                <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Query Editor</span>
+                <div class="text-[10px] md:text-xs text-gray-400 hidden md:block">Shift+Enter to Run</div>
+            </div>
+            
+            <!-- CodeMirror Container -->
+            <div class="relative flex-1 overflow-hidden">
+                <div id="editorContainer" class="h-full w-full"></div>
+            </div>
+
+            <!-- Editor Footer / Run Bar -->
+            <div class="p-3 md:p-4 border-t border-gray-200 bg-gray-50 flex justify-between items-center shrink-0">
+                <div id="statusMsg" class="text-xs md:text-sm text-gray-500 flex items-center gap-2 truncate max-w-[150px] md:max-w-none">
+                    <span class="loader hidden" id="loadingSpinner"></span>
+                    <span id="statusText">Ready</span>
+                </div>
+                <button onclick="runQuery()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 md:px-6 py-2 rounded shadow-sm font-medium transition-all active:scale-95 flex items-center gap-2 text-sm">
+                    <i class="fa-solid fa-play text-xs"></i> Run
+                </button>
+            </div>
+        </div>
+
+        <!-- Right Panel: Results & Schema -->
+        <!-- Mobile: h-[55%] | Desktop: w-1/2 h-full -->
+        <div class="flex flex-col w-full h-[55%] md:h-full md:w-1/2 bg-gray-50 overflow-hidden border-t md:border-t-0 border-gray-200">
+            
+            <!-- Tabs -->
+            <div class="flex border-b border-gray-200 bg-white shrink-0 overflow-x-auto">
+                <button onclick="switchTab('results')" id="tab-results" class="flex-1 md:flex-none px-4 md:px-6 py-2 md:py-3 text-sm font-medium border-b-2 border-blue-600 text-blue-600 hover:bg-gray-50 transition-colors whitespace-nowrap">
+                    Results
+                </button>
+                <button onclick="switchTab('schema')" id="tab-schema" class="flex-1 md:flex-none px-4 md:px-6 py-2 md:py-3 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50 transition-colors whitespace-nowrap">
+                    Database Schema
+                </button>
+            </div>
+
+            <!-- Results View -->
+            <div id="view-results" class="flex-1 overflow-hidden flex flex-col p-2 md:p-4">
+                <div id="resultContainer" class="flex-1 overflow-auto custom-scrollbar bg-white rounded-lg shadow-sm border border-gray-200 relative">
+                    <!-- Default Empty State -->
+                    <div id="emptyState" class="absolute inset-0 flex flex-col items-center justify-center text-gray-400 p-4 text-center">
+                        <i class="fa-solid fa-table text-3xl md:text-4xl mb-3 opacity-20"></i>
+                        <p class="text-sm">Run a query to see results</p>
+                    </div>
+                    <!-- Dynamic Table -->
+                    <table class="w-full text-left border-collapse hidden" id="resultsTable">
+                        <thead class="bg-gray-50 sticky top-0 shadow-sm text-xs uppercase text-gray-500 font-semibold z-10">
+                            <tr id="tableHeader"></tr>
+                        </thead>
+                        <tbody class="text-sm text-gray-700 divide-y divide-gray-100" id="tableBody"></tbody>
+                    </table>
+                </div>
+                <div id="queryMetrics" class="mt-2 text-[10px] md:text-xs text-gray-400 text-right hidden">
+                    Rows: <span id="rowCount">0</span>
+                </div>
+            </div>
+
+            <!-- Schema View -->
+            <div id="view-schema" class="hidden flex-1 overflow-auto custom-scrollbar p-2 md:p-4">
+                <div id="schemaContainer" class="grid gap-3 md:gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+                    <!-- Schema cards will go here -->
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="fixed bottom-5 right-5 md:right-10 left-5 md:left-auto bg-gray-800 text-white px-4 py-3 rounded-lg shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 z-50 text-sm flex items-center justify-center md:justify-start gap-3">
+        <i class="fa-solid fa-circle-check text-green-400"></i>
+        <span id="toastMsg">Action successful</span>
+    </div>
+
+    <script>
+        // --- Configuration ---
+        let db = null;
+        let SQL = null;
+        let editor = null; // CodeMirror instance
+
+        const config = {
+            locateFile: filename => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${filename}`
+        };
+
+        // --- Initialization ---
+        window.onload = async function() {
+            // Initialize CodeMirror
+            editor = CodeMirror(document.getElementById('editorContainer'), {
+                mode: 'text/x-sql',
+                lineNumbers: true,
+                indentWithTabs: true,
+                smartIndent: true,
+                matchBrackets: true,
+                autofocus: true,
+                viewportMargin: Infinity, // Better scrolling on mobile
+                extraKeys: {
+                    "Shift-Enter": function(cm) {
+                        runQuery();
+                    },
+                    "Ctrl-Enter": function(cm) {
+                         runQuery(); // Keeping Ctrl+Enter as an alternative
+                    },
+                    "Cmd-Enter": function(cm) {
+                        runQuery(); // Mac support
+                    }
+                }
+            });
+
+            showStatus("Initializing SQL Engine...", true);
+            try {
+                SQL = await initSqlJs(config);
+                loadPreset('', false);
+                showStatus("Ready");
+
+                // Setup file input listener
+                document.getElementById('dbFileInput').addEventListener('change', function(e) {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = function() {
+                        const uInt8Array = new Uint8Array(this.result);
+                        try {
+                            db = new SQL.Database(uInt8Array);
+                            
+                            // Update DB Name input
+                            document.getElementById('dbNameInput').value = file.name;
+                            
+                            showToast("Database imported successfully");
+                            refreshSchema();
+                            // Clear results
+                            document.getElementById('resultsTable').classList.add('hidden');
+                            document.getElementById('emptyState').classList.remove('hidden');
+                            document.getElementById('rowCount').parentElement.classList.add('hidden');
+                        } catch (err) {
+                            showError("Failed to load database file.");
+                            console.error(err);
+                        }
+                    };
+                    reader.readAsArrayBuffer(file);
+                    this.value = '';
+                });
+
+            } catch (err) {
+                showError("Failed to load SQL engine. Check connection.");
+                console.error(err);
+            }
+        };
+
+        // --- Core SQL Functions ---
+
+        function runQuery() {
+            if (!db) return;
+            
+            const query = editor.getValue().trim();
+            
+            if (!query) {
+                showStatus("Please enter a query.");
+                return;
+            }
+
+            showStatus("Executing...", true);
+            const startTime = performance.now();
+
+            try {
+                // sql.js exec returns an array of result objects
+                const results = db.exec(query);
+                const endTime = performance.now();
+                const timeTaken = (endTime - startTime).toFixed(2);
+                
+                showStatus(`Success (${timeTaken}ms)`);
+                
+                if (results.length === 0) {
+                    if (query.toLowerCase().startsWith('select')) {
+                         renderTable([], []);
+                         showToast("Query returned no rows.");
+                    } else {
+                         renderTable([], []);
+                         showToast("Query executed successfully.");
+                         refreshSchema(); 
+                    }
+                } else {
+                    const lastResult = results[results.length - 1];
+                    renderTable(lastResult.columns, lastResult.values);
+                }
+
+                // On mobile, if we run a query, maybe visual feedback is enough
+                // or we can optionally scroll to results if we want:
+                // document.getElementById('view-results').scrollIntoView({behavior: 'smooth'});
+
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        // --- Database Presets ---
+
+        function loadSelectedPreset() {
+            const select = document.getElementById('presetSelect');
+            const preset = select.value;
+            // Load immediately without confirmation if value is valid
+            if(preset) {
+                loadPreset(preset, false);
+                // Reset the select to default so "change" event fires even if selecting same one again
+                select.value = "";
+            }
+        }
+
+        function loadPreset(type, askConfirm = true) {
+            if (askConfirm && db && !confirm("This will overwrite your current database. Are you sure?")) {
+                return;
+            }
+
+            if (!SQL) return;
+            db = new SQL.Database();
+            let defaultQuery = "";
+            let dbName = "database.sqlite";
+
+            if (type === 'corporate') {
+                createCorporateDB();
+                defaultQuery = "-- Corporate DB Loaded\nSELECT * FROM employees;\n\n-- Try: SELECT name, salary FROM employees WHERE salary > 70000;";
+                dbName = "corporate.sqlite";
+            } else if (type === 'school') {
+                createSchoolDB();
+                defaultQuery = "-- School DB Loaded\nSELECT * FROM students;\n\n-- Try: SELECT s.name, c.title, e.grade \n-- FROM students s \n-- JOIN enrollments e ON s.id = e.student_id \n-- JOIN courses c ON c.id = e.course_id;";
+                dbName = "school.sqlite";
+            } else if (type === 'store') {
+                createStoreDB();
+                defaultQuery = "-- Store DB Loaded\nSELECT * FROM products;\n\n-- Try: SELECT o.id as order_id, p.name, i.quantity \n-- FROM orders o \n-- JOIN order_items i ON o.id = i.order_id \n-- JOIN products p ON p.id = i.product_id;";
+                dbName = "store.sqlite";
+            } else {
+                // Empty
+                defaultQuery = "-- Empty Database Ready\n";
+                dbName = "new_database.sqlite";
+            }
+
+            document.getElementById('dbNameInput').value = dbName;
+
+            if (editor) {
+                editor.setValue(defaultQuery);
+            }
+            
+            refreshSchema();
+            showToast(`Loaded ${type} preset`);
+            
+            // Run the initial query automatically after a short delay
+            setTimeout(runQuery, 200);
+        }
+
+        function createCorporateDB() {
+            db.run("CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT, location TEXT);");
+            db.run("INSERT INTO departments VALUES (1, 'Engineering', 'Building A');");
+            db.run("INSERT INTO departments VALUES (2, 'Sales', 'Building B');");
+            db.run("INSERT INTO departments VALUES (3, 'Marketing', 'Building C');");
+            db.run("INSERT INTO departments VALUES (4, 'HR', 'Building A');");
+
+            db.run("CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT, role TEXT, salary INTEGER, dept_id INTEGER);");
+            db.run("INSERT INTO employees VALUES (101, 'Alice Johnson', 'Software Engineer', 90000, 1);");
+            db.run("INSERT INTO employees VALUES (102, 'Bob Smith', 'Sales Manager', 75000, 2);");
+            db.run("INSERT INTO employees VALUES (103, 'Charlie Brown', 'Designer', 65000, 3);");
+            db.run("INSERT INTO employees VALUES (104, 'Diana Prince', 'DevOps Engineer', 95000, 1);");
+            db.run("INSERT INTO employees VALUES (105, 'Evan Wright', 'Recruiter', 55000, 4);");
+            db.run("INSERT INTO employees VALUES (106, 'Fiona White', 'Sales Rep', 50000, 2);");
+        }
+
+        function createSchoolDB() {
+            db.run("CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT, grade_level INTEGER, email TEXT);");
+            db.run("INSERT INTO students VALUES (1, 'Sam Winchester', 12, 'sam@school.edu');");
+            db.run("INSERT INTO students VALUES (2, 'Dean Winchester', 12, 'dean@school.edu');");
+            db.run("INSERT INTO students VALUES (3, 'Castiel Novak', 11, 'cas@school.edu');");
+            db.run("INSERT INTO students VALUES (4, 'Jack Kline', 10, 'jack@school.edu');");
+
+            db.run("CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT, credits INTEGER);");
+            db.run("INSERT INTO courses VALUES (101, 'Mathematics', 4);");
+            db.run("INSERT INTO courses VALUES (102, 'History', 3);");
+            db.run("INSERT INTO courses VALUES (103, 'Computer Science', 4);");
+
+            db.run("CREATE TABLE enrollments (student_id INTEGER, course_id INTEGER, grade TEXT, PRIMARY KEY(student_id, course_id));");
+            db.run("INSERT INTO enrollments VALUES (1, 101, 'A');");
+            db.run("INSERT INTO enrollments VALUES (1, 103, 'A-');");
+            db.run("INSERT INTO enrollments VALUES (2, 102, 'B+');");
+            db.run("INSERT INTO enrollments VALUES (3, 102, 'A');");
+            db.run("INSERT INTO enrollments VALUES (4, 101, 'B');");
+        }
+
+        function createStoreDB() {
+            db.run("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);");
+            db.run("INSERT INTO products VALUES (1, 'Laptop', 999.99, 10);");
+            db.run("INSERT INTO products VALUES (2, 'Mouse', 25.50, 50);");
+            db.run("INSERT INTO products VALUES (3, 'Keyboard', 45.00, 30);");
+            db.run("INSERT INTO products VALUES (4, 'Monitor', 199.99, 15);");
+
+            db.run("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_name TEXT, order_date TEXT);");
+            db.run("INSERT INTO orders VALUES (1001, 'John Doe', '2023-10-01');");
+            db.run("INSERT INTO orders VALUES (1002, 'Jane Smith', '2023-10-02');");
+
+            db.run("CREATE TABLE order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER);");
+            db.run("INSERT INTO order_items VALUES (1001, 1, 1);");
+            db.run("INSERT INTO order_items VALUES (1001, 2, 2);");
+            db.run("INSERT INTO order_items VALUES (1002, 3, 1);");
+        }
+
+        function exportDatabase() {
+            if (!db) return;
+            const binaryArray = db.export();
+            const blob = new Blob([binaryArray], {type: 'application/x-sqlite3'});
+            
+            // Get filename from input or default
+            let filename = document.getElementById('dbNameInput').value.trim();
+            if (!filename) filename = "database.sqlite";
+            if (!filename.endsWith('.sqlite') && !filename.endsWith('.db')) filename += '.sqlite';
+
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = filename;
+            a.click();
+            showToast("Database downloaded");
+        }
+
+        // --- UI Helpers ---
+
+        function renderTable(columns, values) {
+            const table = document.getElementById('resultsTable');
+            const thead = document.getElementById('tableHeader');
+            const tbody = document.getElementById('tableBody');
+            const emptyState = document.getElementById('emptyState');
+            const metrics = document.getElementById('queryMetrics');
+            const countSpan = document.getElementById('rowCount');
+
+            thead.innerHTML = '';
+            tbody.innerHTML = '';
+
+            if (!columns || columns.length === 0) {
+                table.classList.add('hidden');
+                emptyState.classList.remove('hidden');
+                metrics.classList.add('hidden');
+                return;
+            }
+
+            table.classList.remove('hidden');
+            emptyState.classList.add('hidden');
+            metrics.classList.remove('hidden');
+            countSpan.innerText = values.length;
+
+            // Header
+            columns.forEach(col => {
+                const th = document.createElement('th');
+                th.className = "px-4 py-3 border-b border-gray-200 bg-gray-50 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap";
+                th.textContent = col;
+                thead.appendChild(th);
+            });
+
+            // Rows
+            values.forEach(row => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-blue-50 transition-colors";
+                row.forEach(cell => {
+                    const td = document.createElement('td');
+                    td.className = "px-4 py-2 border-b border-gray-100 whitespace-nowrap text-gray-700";
+                    td.textContent = cell === null ? 'NULL' : cell;
+                    tr.appendChild(td);
+                });
+                tbody.appendChild(tr);
+            });
+        }
+
+        function refreshSchema() {
+            if (!db) return;
+            const container = document.getElementById('schemaContainer');
+            container.innerHTML = '';
+
+            try {
+                const tablesRes = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';");
+                
+                if (tablesRes.length > 0) {
+                    const tables = tablesRes[0].values;
+
+                    tables.forEach(t => {
+                        const tableName = t[0];
+                        const colsRes = db.exec(`PRAGMA table_info(${tableName})`);
+                        const cols = colsRes[0].values;
+
+                        const card = document.createElement('div');
+                        card.className = "bg-white p-4 rounded-lg border border-gray-200 shadow-sm h-full";
+                        
+                        let columnsHtml = cols.map(c => `
+                            <li class="flex justify-between text-sm py-1 border-b border-dashed border-gray-100 last:border-0">
+                                <span class="font-mono text-gray-600 break-all mr-2">${c[1]}</span>
+                                <span class="text-xs text-gray-400 uppercase shrink-0">${c[2]} ${c[5] ? 'PK' : ''}</span>
+                            </li>
+                        `).join('');
+
+                        card.innerHTML = `
+                            <div class="flex items-center gap-2 mb-2">
+                                <i class="fa-solid fa-table text-blue-500"></i>
+                                <h3 class="font-bold text-gray-800 truncate">${tableName}</h3>
+                            </div>
+                            <ul class="mt-2">
+                                ${columnsHtml}
+                            </ul>
+                        `;
+                        container.appendChild(card);
+                    });
+                } else {
+                    container.innerHTML = `<div class="text-gray-400 italic text-center w-full col-span-2">No tables found in database.</div>`;
+                }
+            } catch (e) {
+                console.error("Error fetching schema", e);
+            }
+        }
+
+        // --- Interaction Utilities ---
+
+        function showStatus(msg, isLoading = false) {
+            const text = document.getElementById('statusText');
+            const spinner = document.getElementById('loadingSpinner');
+            const statusMsg = document.getElementById('statusMsg');
+            
+            text.innerText = msg;
+            if (isLoading) {
+                spinner.classList.remove('hidden');
+                text.classList.add('text-blue-600');
+                statusMsg.classList.remove('text-red-500', 'text-gray-500');
+            } else {
+                spinner.classList.add('hidden');
+                text.classList.remove('text-blue-600');
+            }
+        }
+
+        function showError(msg) {
+            const text = document.getElementById('statusText');
+            const spinner = document.getElementById('loadingSpinner');
+            const statusMsg = document.getElementById('statusMsg');
+
+            spinner.classList.add('hidden');
+            text.innerText = "Error: " + msg;
+            statusMsg.classList.remove('text-gray-500');
+            statusMsg.classList.add('text-red-500');
+        }
+
+        function switchTab(tabName) {
+            const resultsView = document.getElementById('view-results');
+            const schemaView = document.getElementById('view-schema');
+            const tabResults = document.getElementById('tab-results');
+            const tabSchema = document.getElementById('tab-schema');
+
+            if (tabName === 'results') {
+                resultsView.classList.remove('hidden');
+                schemaView.classList.add('hidden');
+                tabResults.classList.add('border-blue-600', 'text-blue-600');
+                tabResults.classList.remove('border-transparent', 'text-gray-500');
+                tabSchema.classList.remove('border-blue-600', 'text-blue-600');
+                tabSchema.classList.add('border-transparent', 'text-gray-500');
+            } else {
+                resultsView.classList.add('hidden');
+                schemaView.classList.remove('hidden');
+                tabSchema.classList.add('border-blue-600', 'text-blue-600');
+                tabSchema.classList.remove('border-transparent', 'text-gray-500');
+                tabResults.classList.remove('border-blue-600', 'text-blue-600');
+                tabResults.classList.add('border-transparent', 'text-gray-500');
+                refreshSchema();
+            }
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const msg = document.getElementById('toastMsg');
+            msg.innerText = message;
+            
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
